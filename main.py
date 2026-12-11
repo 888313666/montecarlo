@@ -1,10 +1,7 @@
-"""Monte Carlo Cup bot: range-weighted Monte Carlo equity, loose-aggressive value play.
+"""prod2: team live bot (round 2 seesaw), pasted 11 Dec ~20:19. pick() code of round 1 omitted
+(never called in seesaw); everything else verbatim."""
 
-Round 2 (seesaw): at the river say high iff P(win) > P(lose) against the opponent's range
-(this is dominant whatever the opponent says); with different calls the showdown is a split,
-so never fold and shove for free; with the same calls bet against the range filtered by the
-opponent's call, in the matching hand order."""
-
+import bisect
 import random
 import time
 
@@ -24,6 +21,7 @@ P = dict(
     bet_big=0.80, bet_val=0.52, size_big=0.75, size_val=0.6,
     bluff_e=0.35, bluff_fr=0.38, bluff_p=0.35, bluff_size=0.5,
     stab_p=0.8, stab_lo=0.0, stab_size=0.5, stab_streets=1,
+    use_ss=1, ss_k=1.6, ss_cm=0.0, decl_unif=1.0, river_unif=0.5, pol_prior_w=0.3, pol_prior_n=4.0,
 )
 
 PF_TABLE = {'22': 0.495, '32s': 0.363, '32o': 0.314, '42s': 0.361, '42o': 0.336, '52s': 0.385, '52o': 0.342, '62s': 0.383, '62o': 0.34, '72s': 0.389, '72o': 0.349, '82s': 0.408, '82o': 0.367, '92s': 0.436, '92o': 0.399, 'T2s': 0.459, 'T2o': 0.42, 'J2s': 0.472, 'J2o': 0.447, 'Q2s': 0.506, 'Q2o': 0.467, 'K2s': 0.532, 'K2o': 0.498, 'A2s': 0.574, 'A2o': 0.559, '33': 0.536, '43s': 0.372, '43o': 0.354, '53s': 0.386, '53o': 0.365, '63s': 0.394, '63o': 0.366, '73s': 0.401, '73o': 0.367, '83s': 0.404, '83o': 0.366, '93s': 0.431, '93o': 0.386, 'T3s': 0.453, 'T3o': 0.416, 'J3s': 0.479, 'J3o': 0.448, 'Q3s': 0.509, 'Q3o': 0.476, 'K3s': 0.54, 'K3o': 0.519, 'A3s': 0.578, 'A3o': 0.546, '44': 0.571, '54s': 0.409, '54o': 0.384, '64s': 0.416, '64o': 0.387, '74s': 0.421, '74o': 0.392, '84s': 0.422, '84o': 0.4, '94s': 0.437, '94o': 0.411, 'T4s': 0.459, 'T4o': 0.443, 'J4s': 0.488, 'J4o': 0.458, 'Q4s': 0.52, 'Q4o': 0.491, 'K4s': 0.545, 'K4o': 0.516, 'A4s': 0.586, 'A4o': 0.575, '55': 0.606, '65s': 0.439, '65o': 0.398, '75s': 0.444, '75o': 0.394, '85s': 0.44, '85o': 0.404, '95s': 0.461, '95o': 0.435, 'T5s': 0.475, 'T5o': 0.444, 'J5s': 0.502, 'J5o': 0.476, 'Q5s': 0.522, 'Q5o': 0.505, 'K5s': 0.559, 'K5o': 0.534, 'A5s': 0.607, 'A5o': 0.561, '66': 0.628, '76s': 0.45, '76o': 0.426, '86s': 0.452, '86o': 0.432, '96s': 0.48, '96o': 0.461, 'T6s': 0.494, 'T6o': 0.456, 'J6s': 0.512, 'J6o': 0.486, 'Q6s': 0.526, 'Q6o': 0.514, 'K6s': 0.572, 'K6o': 0.528, 'A6s': 0.597, 'A6o': 0.588, '77': 0.664, '87s': 0.477, '87o': 0.458, '97s': 0.494, '97o': 0.456, 'T7s': 0.502, 'T7o': 0.473, 'J7s': 0.516, 'J7o': 0.505, 'Q7s': 0.538, 'Q7o': 0.522, 'K7s': 0.581, 'K7o': 0.561, 'A7s': 0.608, 'A7o': 0.586, '88': 0.692, '98s': 0.504, '98o': 0.485, 'T8s': 0.522, 'T8o': 0.511, 'J8s': 0.545, 'J8o': 0.514, 'Q8s': 0.569, 'Q8o': 0.528, 'K8s': 0.586, 'K8o': 0.556, 'A8s': 0.63, 'A8o': 0.595, '99': 0.717, 'T9s': 0.534, 'T9o': 0.526, 'J9s': 0.56, 'J9o': 0.534, 'Q9s': 0.571, 'Q9o': 0.542, 'K9s': 0.6, 'K9o': 0.568, 'A9s': 0.63, 'A9o': 0.613, 'TT': 0.747, 'JTs': 0.561, 'JTo': 0.555, 'QTs': 0.593, 'QTo': 0.575, 'KTs': 0.619, 'KTo': 0.593, 'ATs': 0.639, 'ATo': 0.622, 'JJ': 0.767, 'QJs': 0.606, 'QJo': 0.575, 'KJs': 0.63, 'KJo': 0.609, 'AJs': 0.659, 'AJo': 0.633, 'QQ': 0.794, 'KQs': 0.63, 'KQo': 0.614, 'AQs': 0.661, 'AQo': 0.65, 'KK': 0.827, 'AKs': 0.674, 'AKo': 0.647, 'AA': 0.855}
@@ -52,16 +50,14 @@ class Bot:
         self.n_total = None
         self.clock = 800.0
         self.hand_no = 0
-        self.pick_counts = [0, 0, 0]
-        self.src_ll = [0.0, 0.0, 0.0]
-        self.last_pick_model = None
-        self.last_market = None
         self.opp_actions = 0
         self.opp_raises = 0
         self.my_bets = 0
         self.opp_folds_to_bet = 0
         self.cur = None
         self.last_bet_hand = -1
+        self.pol_weak = 0.0
+        self.pol_strong = 0.0
         self.side_n = 0
         self.side_low = 0
         self._hist = []
@@ -72,7 +68,7 @@ class Bot:
         clock = self.clock
         n = self.n_total or 50
         left = max(1, n - hand)
-        ms = 0.07 * clock / (left * 4.0 + 2)
+        ms = 0.06 * clock / (left * 4.0 + 2)
         ms = max(0.3, min(ms, 4.0))
         if clock < 200:
             ms = 0.2
@@ -81,7 +77,7 @@ class Bot:
     def _low_clock(self, hand):
         n = self.n_total or 50
         left = max(1, n - hand)
-        return self.clock < 150 or self.clock / left < 12
+        return self.clock < 250 or self.clock / left < 18
 
     def on_match_start(self, info):
         pass
@@ -120,7 +116,6 @@ class Bot:
             o = [ev(h[0], h[1], *board) for h in cands]
             so = sorted(o)
             n = len(so)
-            import bisect
             y = [(n - bisect.bisect_right(so, r) + 0.5 * (bisect.bisect_right(so, r) - bisect.bisect_left(so, r))) / n
                  for r in o]
             rv = {"hand": hand, "cands": cands, "m": ev(hole[0], hole[1], *board), "o": o, "y": y, "pct": {}}
@@ -135,13 +130,52 @@ class Bot:
         hist = self._hist if getattr(self, "_hist_hand", None) == hand else []
         rv, w = self._river_data(hand, hole, board, hist, bool(state.get("button")))
         m, o = rv["m"], rv["o"]
-        win = lose = 0.0
+        win = lose = tw = 0.0
+        uw = ul = 0
         for i in range(len(o)):
+            tw += w[i]
             if m < o[i]:
                 win += w[i]
+                uw += 1
             elif m > o[i]:
                 lose += w[i]
-        return "high" if win >= lose else "low"
+                ul += 1
+        n = max(1, len(o))
+        a = P["decl_unif"]
+        tw = tw if tw > 0 else 1.0
+        d = (1 - a) * (win - lose) / tw + a * (uw - ul) / n
+        return "high" if d >= 0 else "low"
+
+    def _polar(self):
+        return (self.pol_weak + P["pol_prior_w"] * P["pol_prior_n"]) / (self.pol_weak + self.pol_strong + P["pol_prior_n"])
+
+    def _learn_polar(self, result):
+        oh = result.get("opp_hole")
+        if not result.get("showdown") or not oh or len(oh) != 2:
+            return
+        hist = self._hist if self._hist_hand == result.get("hand") else []
+        if not any(h[1] == "opp" and h[2] == "raise" and h[0] != "preflop" for h in hist):
+            return
+        board = [cid(c) for c in result.get("board") or []]
+        if len(board) != 5:
+            return
+        o = [cid(c) for c in oh]
+        excl = set(o) | set(board)
+        unk = [c for c in range(52) if c not in excl]
+        ev = _EV
+        r = ev(o[0], o[1], *board)
+        beat = 0.0
+        k = 0
+        for _ in range(80):
+            a, b = self.rng.sample(unk, 2)
+            x = ev(a, b, *board)
+            beat += 1.0 if r < x else (0.5 if r == x else 0.0)
+            k += 1
+        y = beat / k
+        if y < 0.45:
+            self.pol_weak += 1
+        elif y > 0.55:
+            self.pol_strong += 1
 
     def _side_prob(self, side, y):
         n = self.side_n
@@ -166,8 +200,11 @@ class Bot:
         m, o, y = rv["m"], rv["o"], rv["y"]
         low = my_side == "low"
         tot = win = 0.0
+        tw0 = sum(w) or 1.0
+        nn = float(len(w)) or 1.0
+        bu = P["river_unif"]
         for i in range(len(o)):
-            wi = w[i] * self._side_prob(opp_side, y[i])
+            wi = ((1 - bu) * w[i] / tw0 + bu / nn) * self._side_prob(opp_side, y[i])
             if wi <= 0:
                 continue
             tot += wi
@@ -188,6 +225,7 @@ class Bot:
         try:
             if self.last_bet_hand == result.get("hand", -1) and not result.get("showdown") and (result.get("delta") or 0) > 0:
                 self.opp_folds_to_bet += 1
+            self._learn_polar(result)
             os_ = result.get("opp_side")
             if os_ in ("high", "low"):
                 self.side_n += 1
@@ -255,12 +293,10 @@ class Bot:
         n = len(cands)
         w = [1.0] * n
         ev = _EV
-        # opponent tendencies flatten the weighting for maniacs
         aggr = (self.opp_raises + 2.0) / (self.opp_actions + 6.0)
         floor = P["floor_base"] + max(0.0, aggr - P["floor_thr"]) * P["floor_slope"]
         floor = min(floor, 0.5)
-        # reconstruct street contributions
-        streets = ["preflop", "flop", "turn", "river"]
+        pw = self._polar()
         nb = {"preflop": 0, "flop": 3, "turn": 4, "river": 5}
         if pct_cache is None:
             pct_cache = {}
@@ -271,7 +307,6 @@ class Bot:
             k = nb[street]
             if k == 0:
                 vals = [pf_strength(h[0], h[1]) for h in cands]
-                # higher better
                 order = sorted(range(n), key=lambda i: vals[i])
             else:
                 bd = board[:k]
@@ -318,14 +353,19 @@ class Bot:
                 op_sb = float(amt)
                 k = 1.0 + min(2.0, r)
                 if p is not None:
-                    for i in range(n):
-                        w[i] *= floor + (1 - floor) * (p[i] ** k)
+                    if st == "preflop":
+                        for i in range(n):
+                            w[i] *= floor + (1 - floor) * (p[i] ** k)
+                    else:
+                        ps = 1.0 - pw
+                        for i in range(n):
+                            q = p[i]
+                            w[i] *= floor + (1 - floor) * (ps * q ** k + pw * (1.0 - q) ** k)
             elif act == "call":
                 pot += my_sb - op_sb
                 op_sb = my_sb
                 if p is not None:
                     if st == "preflop" and my_sb <= 2:
-                        # limp: mildly capped
                         for i in range(n):
                             w[i] *= 1.0 - 0.35 * p[i] ** 3
                     else:
@@ -377,6 +417,65 @@ class Bot:
                 break
         return tot / cnt
 
+    def _ss_equity(self, my, board, cands, w, unk, deadline, maxruns=40):
+        ev = _EV
+        rng = self.rng
+        need = 5 - len(board)
+        n = len(cands)
+        always_high = self.side_low == 0 and self.side_n >= 4
+        diff_val = 0.5
+        tot = 0.0
+        runs = 0
+        b0 = list(board)
+        while runs < maxruns:
+            run = rng.sample(unk, need)
+            rs = set(run)
+            bb = b0 + run
+            m = ev(my[0], my[1], *bb)
+            os_ = []
+            ws = []
+            for i in range(n):
+                h = cands[i]
+                if h[0] in rs or h[1] in rs:
+                    continue
+                os_.append(ev(h[0], h[1], *bb))
+                ws.append(w[i])
+            k = len(os_)
+            if k == 0:
+                continue
+            tw = sum(ws)
+            if tw <= 0:
+                ws = [1.0] * k
+                tw = float(k)
+            winw = losew = 0.0
+            for j in range(k):
+                if m < os_[j]:
+                    winw += ws[j]
+                elif m > os_[j]:
+                    losew += ws[j]
+            my_high = winw >= losew
+            so = sorted(os_)
+            acc = 0.0
+            for j in range(k):
+                r = os_[j]
+                if always_high:
+                    opp_high = True
+                else:
+                    lo = bisect.bisect_left(so, r)
+                    hi = bisect.bisect_right(so, r)
+                    opp_high = (k - hi) + 0.5 * (hi - lo) > 0.5 * k
+                if opp_high != my_high:
+                    acc += ws[j] * diff_val
+                elif m == r:
+                    acc += ws[j] * 0.5
+                elif (m < r) == my_high:
+                    acc += ws[j]
+            tot += acc / tw
+            runs += 1
+            if runs >= 2 and time.perf_counter() > deadline:
+                break
+        return tot / runs if runs else 0.5
+
     def _act(self, state, t0):
         legal = state["legal"]
         hand = state.get("hand", 0)
@@ -404,8 +503,16 @@ class Bot:
         bud = self.budget(hand)
         deadline = t0 + bud
         unk = [c for c in range(52) if c not in set(hole) | set(board) | dead]
-        e = self._equity(hole, board, cands, w, unk, deadline)
-        a = self._decide(e, state, hole, board, button)
+        if board and len(board) < 5 and P["use_ss"] and not self._low_clock(hand):
+            if len(cands) > 70:
+                idx = self.rng.sample(range(len(cands)), 70)
+                cands = [cands[i] for i in idx]
+                w = [w[i] for i in idx]
+            e = self._ss_equity(hole, board, cands, w, unk, deadline)
+            a = self._decide(e, state, hole, board, button, share=True)
+        else:
+            e = self._equity(hole, board, cands, w, unk, deadline)
+            a = self._decide(e, state, hole, board, button)
         if board and a.get("action") == "raise":
             self.my_bets += 1
             self.last_bet_hand = hand
@@ -414,7 +521,6 @@ class Bot:
         return a
 
     def _track(self, history, hand):
-        key = (hand, len(history))
         seen = getattr(self, "_seen", None)
         if seen is None or seen[0] != hand:
             self._seen = [hand, 0]
@@ -430,7 +536,7 @@ class Bot:
                 pass
         seen[1] = len(history)
 
-    def _decide(self, e, state, hole, board, button):
+    def _decide(self, e, state, hole, board, button, share=False):
         legal = state["legal"]
         pot = float(state["pot"])
         to_call = float(state.get("to_call", 0))
@@ -448,7 +554,6 @@ class Bot:
         allin = {"action": "raise", "amount": int(state.get("max_raise", 0))} if can_raise else {"action": "call"}
 
         if not board:
-            # ---------------- preflop
             if to_call > 0:
                 odds = to_call / (pot + to_call)
                 if opp_sb <= 2 and button:
@@ -476,17 +581,22 @@ class Bot:
                     return raise_to(6)
                 return {"action": "check"}
 
-        # ---------------- postflop
         nbd = len(board)
         river = nbd == 5
+        e_call = e
+        if share:
+            e_call = e + P["ss_cm"]
+            e = 0.5 + (e - 0.5) * P["ss_k"]
         if to_call > 0:
             odds = to_call / (pot + to_call)
             margin = P["cm_river"] if river else (P["cm_flop"] if nbd == 3 else P["cm_turn"])
+            if share:
+                margin = 0.0
             if can_raise and e > P["raise_e"]:
                 if eff <= pot * 1.5 or e > P["allin_e"]:
                     return allin
                 return raise_to(opp_sb + (pot + to_call) * 1.0)
-            if e > odds + margin:
+            if e_call > odds + margin:
                 return {"action": "call"}
             return {"action": "fold"}
         if can_raise:
@@ -498,7 +608,6 @@ class Bot:
                 if eff <= pot * 0.8:
                     return allin
                 return raise_to(max(2, pot * P["size_val"]))
-            # stab / semi-bluff
             if P["stab_p"] > 0 and e > P["stab_lo"] and (nbd - 2) <= P["stab_streets"] and rng.random() < P["stab_p"]:
                 return raise_to(max(2, pot * P["stab_size"]))
             fold_rate = (self.opp_folds_to_bet + 1.0) / (self.my_bets + 4.0)
@@ -508,5 +617,3 @@ class Bot:
 
 # round 2: calling wider before the river pays (a weak hand can still split at the river)
 P.update(dict(cm_flop=-0.12, cm_turn=-0.12, cm_river=0.0, pf_cm_small=-0.04, pf_cm_big=-0.04))
-P.update(dict(stab_p=1.0, stab_streets=2))  # stab every checked flop/turn: fold equity matters more under Seesaw
-P.update(dict(cm_flop=-0.18, cm_turn=-0.18))  # call even lighter pre-river
