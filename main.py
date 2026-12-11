@@ -390,7 +390,9 @@ class Bot:
         if clk is not None:
             self.clock = float(clk)
             if self.n_total is None:
-                self.n_total = max(5, int(round((clk - 500.0) / 15.0)) + hand)
+                # Half length from the bank (500 ms + 15 ms per deal). At least 20 deals (a lap
+                # half) in case the platform grows the bank per deal instead of giving it up front.
+                self.n_total = max(20, int(round((clk - 500.0) / 15.0)) + hand)
         if self.cur != hand:
             self.cur = hand
         hole = [cid(c) for c in state["hole"]]
