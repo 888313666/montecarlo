@@ -508,7 +508,5 @@ class Bot:
 
 # round 2: calling wider before the river pays (a weak hand can still split at the river)
 P.update(dict(cm_flop=-0.12, cm_turn=-0.12, cm_river=0.0, pf_cm_small=-0.04, pf_cm_big=-0.04))
-
-# round 2: bet the flop AND turn every time when checked to; vs seesaw-aware bots their
-# showdown value is weaker (a weak hand can split at the river), so fold equity pays more.
-P.update(dict(stab_p=1.0, stab_streets=2))
+P.update(dict(stab_p=1.0, stab_streets=2))  # stab every checked flop/turn: fold equity matters more under Seesaw
+P.update(dict(cm_flop=-0.18, cm_turn=-0.18))  # call even lighter pre-river
