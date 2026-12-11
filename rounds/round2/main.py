@@ -1,4 +1,4 @@
-"""prod2: team live bot (round 2 seesaw), pasted 11 Dec ~20:19. pick() code of round 1 omitted
+"""live: team live bot at the end of round 2 (prod2 + decl_unif=0, ss_cm=-0.05), pasted 11 Dec ~20:28. pick() code of round 1 omitted
 (never called in seesaw); everything else verbatim."""
 
 import bisect
@@ -617,3 +617,4 @@ class Bot:
 
 # round 2: calling wider before the river pays (a weak hand can still split at the river)
 P.update(dict(cm_flop=-0.12, cm_turn=-0.12, cm_river=0.0, pf_cm_small=-0.04, pf_cm_big=-0.04))
+P.update(dict(decl_unif=0.0, ss_cm=-0.05))
