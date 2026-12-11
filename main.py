@@ -1,5 +1,5 @@
 """Monte Carlo Cup bot: range-weighted Monte Carlo equity, tight-aggressive value play,
-Bayesian opponent-pick model for the Bazaar market."""
+Bayesian opponent-pick model for the Bazaar market (round 1), high/low call for Seesaw (round 2)."""
 
 import random
 import time
@@ -21,6 +21,15 @@ P = dict(
     bluff_e=0.35, bluff_fr=0.38, bluff_p=0.35, bluff_size=0.5,
     stab_p=0.8, stab_lo=0.0, stab_size=0.5, stab_streets=1,
 )
+
+# ---- Round 2 "Seesaw": at the river both players say "high" or "low".
+# Same calls: high = better hand wins, low = worse hand wins. Different calls: split, every
+# chip goes back to its owner, so the hand scores 0.
+# Prior share of "low" calls by the opponent: many bots will not implement seesaw (always
+# "high"); the rule's example says low with the weaker half of hands (about 50 % low).
+SEESAW_LOW_PRIOR = 0.25
+SEESAW_PRIOR_N = 4.0       # prior weight in hands: a half has only 20-50 hands
+SEESAW_SAMPLE = 300        # opponent hands sampled in seesaw(): ~2 ms, enough for a 2-way choice
 
 PF_TABLE = {'22': 0.495, '32s': 0.363, '32o': 0.314, '42s': 0.361, '42o': 0.336, '52s': 0.385, '52o': 0.342, '62s': 0.383, '62o': 0.34, '72s': 0.389, '72o': 0.349, '82s': 0.408, '82o': 0.367, '92s': 0.436, '92o': 0.399, 'T2s': 0.459, 'T2o': 0.42, 'J2s': 0.472, 'J2o': 0.447, 'Q2s': 0.506, 'Q2o': 0.467, 'K2s': 0.532, 'K2o': 0.498, 'A2s': 0.574, 'A2o': 0.559, '33': 0.536, '43s': 0.372, '43o': 0.354, '53s': 0.386, '53o': 0.365, '63s': 0.394, '63o': 0.366, '73s': 0.401, '73o': 0.367, '83s': 0.404, '83o': 0.366, '93s': 0.431, '93o': 0.386, 'T3s': 0.453, 'T3o': 0.416, 'J3s': 0.479, 'J3o': 0.448, 'Q3s': 0.509, 'Q3o': 0.476, 'K3s': 0.54, 'K3o': 0.519, 'A3s': 0.578, 'A3o': 0.546, '44': 0.571, '54s': 0.409, '54o': 0.384, '64s': 0.416, '64o': 0.387, '74s': 0.421, '74o': 0.392, '84s': 0.422, '84o': 0.4, '94s': 0.437, '94o': 0.411, 'T4s': 0.459, 'T4o': 0.443, 'J4s': 0.488, 'J4o': 0.458, 'Q4s': 0.52, 'Q4o': 0.491, 'K4s': 0.545, 'K4o': 0.516, 'A4s': 0.586, 'A4o': 0.575, '55': 0.606, '65s': 0.439, '65o': 0.398, '75s': 0.444, '75o': 0.394, '85s': 0.44, '85o': 0.404, '95s': 0.461, '95o': 0.435, 'T5s': 0.475, 'T5o': 0.444, 'J5s': 0.502, 'J5o': 0.476, 'Q5s': 0.522, 'Q5o': 0.505, 'K5s': 0.559, 'K5o': 0.534, 'A5s': 0.607, 'A5o': 0.561, '66': 0.628, '76s': 0.45, '76o': 0.426, '86s': 0.452, '86o': 0.432, '96s': 0.48, '96o': 0.461, 'T6s': 0.494, 'T6o': 0.456, 'J6s': 0.512, 'J6o': 0.486, 'Q6s': 0.526, 'Q6o': 0.514, 'K6s': 0.572, 'K6o': 0.528, 'A6s': 0.597, 'A6o': 0.588, '77': 0.664, '87s': 0.477, '87o': 0.458, '97s': 0.494, '97o': 0.456, 'T7s': 0.502, 'T7o': 0.473, 'J7s': 0.516, 'J7o': 0.505, 'Q7s': 0.538, 'Q7o': 0.522, 'K7s': 0.581, 'K7o': 0.561, 'A7s': 0.608, 'A7o': 0.586, '88': 0.692, '98s': 0.504, '98o': 0.485, 'T8s': 0.522, 'T8o': 0.511, 'J8s': 0.545, 'J8o': 0.514, 'Q8s': 0.569, 'Q8o': 0.528, 'K8s': 0.586, 'K8o': 0.556, 'A8s': 0.63, 'A8o': 0.595, '99': 0.717, 'T9s': 0.534, 'T9o': 0.526, 'J9s': 0.56, 'J9o': 0.534, 'Q9s': 0.571, 'Q9o': 0.542, 'K9s': 0.6, 'K9o': 0.568, 'A9s': 0.63, 'A9o': 0.613, 'TT': 0.747, 'JTs': 0.561, 'JTo': 0.555, 'QTs': 0.593, 'QTo': 0.575, 'KTs': 0.619, 'KTo': 0.593, 'ATs': 0.639, 'ATo': 0.622, 'JJ': 0.767, 'QJs': 0.606, 'QJo': 0.575, 'KJs': 0.63, 'KJo': 0.609, 'AJs': 0.659, 'AJo': 0.633, 'QQ': 0.794, 'KQs': 0.63, 'KQo': 0.614, 'AQs': 0.661, 'AQo': 0.65, 'KK': 0.827, 'AKs': 0.674, 'AKo': 0.647, 'AA': 0.855}
 
@@ -60,6 +69,11 @@ class Bot:
         self.opp_folds_to_bet = 0
         self.cur = None
         self.last_bet_hand = -1
+        # seesaw: opponent's calls so far, and this hand's history from our own act() calls
+        # (seesaw() gets no history)
+        self.opp_side_n = 0
+        self.opp_side_low = 0
+        self.hand_hist = (None, [], False)
 
     # ------------------------------------------------------------------ time
     def budget(self, hand):
@@ -92,10 +106,66 @@ class Bot:
                     import math
                     self.src_ll[s] += math.log(p)
                 self.pick_counts[op] += 1
+            if result.get("opp_side") in ("high", "low"):
+                self.opp_side_n += 1
+                if result.get("opp_side") == "low":
+                    self.opp_side_low += 1
             if self.last_bet_hand == result.get("hand", -1) and not result.get("showdown") and (result.get("delta") or 0) > 0:
                 self.opp_folds_to_bet += 1
         except Exception:
             pass
+
+    # ------------------------------------------------------------------ seesaw
+    def _opp_high_probs(self, cands, board):
+        """P(opponent says "high") for each candidate hand on the full board.
+        Model: with probability `always` the opponent always says high (no seesaw method);
+        otherwise it says high with the stronger half of hands (the rule's example), softened
+        between the 40th and 60th percentile because its own read of strength is noisy."""
+        f = (self.opp_side_low + SEESAW_LOW_PRIOR * SEESAW_PRIOR_N) / (self.opp_side_n + SEESAW_PRIOR_N)
+        always = min(1.0, max(0.0, 1.0 - 2.0 * f))   # example-style bots say low ~50 % of the time
+        n = len(cands)
+        vals = [_EV(h[0], h[1], *board) for h in cands]
+        order = sorted(range(n), key=lambda i: -vals[i])   # weakest first (higher score = worse)
+        probs = [0.0] * n
+        for r, i in enumerate(order):
+            pct = (r + 0.5) / n
+            strong = min(1.0, max(0.0, (pct - 0.4) / 0.2))
+            probs[i] = always + (1.0 - always) * strong
+        return probs, vals
+
+    def seesaw(self, state):
+        try:
+            return self._seesaw(state)
+        except Exception:
+            return "high"
+
+    def _seesaw(self, state):
+        """Say the side with the higher expected showdown result against the opponent's range
+        (betting history weights x its chance of saying each side). Payoff per showdown:
+        +1 win, -1 loss, 0 tie; different calls give 0."""
+        t0 = time.perf_counter()
+        hole = [cid(c) for c in state["hole"]]
+        board = [cid(c) for c in state["board"]]
+        hand, history, button = self.hand_hist
+        if hand != state.get("hand"):
+            history, button = [], bool(state.get("button"))
+        unk = [c for c in range(52) if c not in set(hole) | set(board)]
+        rng = self.rng
+        cands = set()
+        while len(cands) < SEESAW_SAMPLE:
+            a, b = rng.sample(unk, 2)
+            cands.add((a, b) if a < b else (b, a))
+        cands = list(cands)
+        w = self._weights(cands, history, board, button)
+        ph, vals = self._opp_high_probs(cands, board)
+        me = _EV(hole[0], hole[1], *board)
+        ev_high = ev_low = 0.0
+        for i in range(len(cands)):
+            s = 1.0 if me < vals[i] else (-1.0 if me > vals[i] else 0.0)
+            ev_high += w[i] * ph[i] * s
+            ev_low -= w[i] * (1.0 - ph[i]) * s
+        self._spend(t0)
+        return "high" if ev_high >= ev_low else "low"
 
     # ------------------------------------------------------------------ pick
     def _pick_sources(self, model):
@@ -405,11 +475,29 @@ class Bot:
                 dead.add(x)
         history = state.get("history") or []
         button = bool(state.get("button"))
+        self.hand_hist = (hand, history, button)
+        my_side, opp_side = state.get("my_side"), state.get("opp_side")
+        if my_side in ("high", "low") and opp_side in ("high", "low") and my_side != opp_side:
+            # Different calls: any showdown is a split that returns every chip, so betting
+            # costs nothing and a fold by the opponent wins the pot. Shove, or call.
+            if "raise" in legal:
+                return {"action": "raise", "amount": int(state["max_raise"])}
+            return {"action": "call"} if "call" in legal else {"action": "check"}
         # opponent stats from this decision's history (count once per action)
         self._track(history, hand)
 
         cands, unk_all, known = self._candidates(state, hole, board, dead)
         w = self._weights(cands, history, board, button)
+        low = False
+        if my_side in ("high", "low") and my_side == opp_side and len(board) == 5:
+            # Same calls: the opponent's call tells us about its hand; weight its range by
+            # the chance it says what it said.
+            ph, _ = self._opp_high_probs(cands, board)
+            if opp_side == "high":
+                w = [w[i] * ph[i] for i in range(len(w))]
+            else:
+                w = [w[i] * (1.0 - ph[i]) for i in range(len(w))]
+            low = my_side == "low"
         bud = self.budget(hand)
         deadline = t0 + bud
         unk = [c for c in range(52) if c not in set(hole) | set(board) | dead]
@@ -417,6 +505,8 @@ class Bot:
             unk = [c for c in unk if c != known]
             # unk then excludes known; candidates' other card removed per sim
         e = self._equity(hole, board, cands, w, unk, deadline)
+        if low:
+            e = 1.0 - e   # both said low: the worse hand wins, so our equity flips
         a = self._decide(e, state, hole, board, button)
         if board and a.get("action") == "raise":
             self.my_bets += 1

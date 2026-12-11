@@ -3,6 +3,7 @@
 Variants (the round's extra rule):
     plain   the warm-up game: 2 private hole cards each, no extra fields in the state
     bazaar  round 1: 1 private card each + pick 1 of 3 open market cards
+    seesaw  round 2: plain dealing; after the river card both say high/low (bot.seesaw)
 
 To add a round's rule: add its name to VARIANTS, deal the hole cards for it in
 deal_holes() and return the round's extra state fields from extra_fields().
@@ -11,7 +12,7 @@ import random, time, importlib.util, sys
 from phevaluator import evaluate_cards as ev
 
 R = "23456789TJQKA"
-VARIANTS = ("plain", "bazaar")
+VARIANTS = ("plain", "bazaar", "seesaw")
 _cache = {}
 
 
@@ -72,6 +73,40 @@ def extra_fields(variant, deal, info, p):
     return {}
 
 
+def ask_seesaw(bots, p, hand_no, holes, board, pot, btn, clocks, me, st):
+    """Asks bot p for "high"/"low"; missing -> high (no fault); bad/late/exception -> high + fault."""
+    if not hasattr(bots[p], 'seesaw'):
+        return "high"
+    state = {"hand": hand_no, "hole": list(holes[p]), "board": list(board[:5]), "pot": pot,
+             "button": p == btn, "variant": "seesaw"}
+    t = time.perf_counter()
+    try:
+        side = bots[p].seesaw(state)
+    except Exception as e:
+        side = None
+        print("seesawerr", p == me, e)
+    dt = (time.perf_counter() - t) * 1000
+    clocks[p] -= dt
+    if p == me:
+        st['minclock'] = min(st['minclock'], clocks[p])
+    if dt > 100 or clocks[p] < 0 or not isinstance(side, str) or side not in ("high", "low"):
+        if p == me:
+            st['faults'] += 1
+        return "high"
+    return side
+
+
+def showdown_result(r, sides, c):
+    """r = phevaluator scores (lower is better), sides = calls or None, c = chips each put in."""
+    if sides is not None and sides[0] != sides[1]:
+        return [0, 0]  # calls differ: split, everyone gets own chips back
+    if r[0] == r[1]:
+        return [0, 0]
+    low = sides is not None and sides[0] == "low"
+    first_wins = (r[0] > r[1]) if low else (r[0] < r[1])
+    return [c[1], -c[1]] if first_wins else [-c[0], c[0]]
+
+
 def play_hand(bots, btn, deal, hand_no, clocks, me, st, variant="bazaar"):
     stacks = [100, 100]
     sb = [0, 0]
@@ -99,9 +134,12 @@ def play_hand(bots, btn, deal, hand_no, clocks, me, st, variant="bazaar"):
     my_vol = False
     my_pfr = False
     last_bettor = None
+    sides = None  # seesaw calls, set once the river is dealt
     for si, stname in enumerate(streets):
         if si > 0:
             sb = [0, 0]
+        if si == 3 and variant == "seesaw":
+            sides = [ask_seesaw(bots, p, hand_no, holes, board, pot, btn, clocks, me, st) for p in (0, 1)]
         last_inc = 2
         to_act = btn if si == 0 else 1 - btn
         acted = [False, False]
@@ -124,6 +162,8 @@ def play_hand(bots, btn, deal, hand_no, clocks, me, st, variant="bazaar"):
                  "history": [[h[0], "me" if h[1] == p else "opp", h[2], h[3]] for h in hist],
                  "clock_ms": int(clocks[p]), "button": p == btn, "variant": variant}
             s.update(extra_fields(variant, deal, info, p))
+            if sides is not None:
+                s["my_side"], s["opp_side"] = sides[p], sides[1 - p]
             if "raise" in legal:
                 s["min_raise"] = min(minr, maxr)
                 s["max_raise"] = maxr
@@ -198,18 +238,15 @@ def play_hand(bots, btn, deal, hand_no, clocks, me, st, variant="bazaar"):
         sd = False
     else:
         r = [ev(*holes[p], *board) for p in (0, 1)]
-        if r[0] < r[1]:
-            res = [c[1], -c[1]]
-        elif r[1] < r[0]:
-            res = [-c[0], c[0]]
-        else:
-            res = [0, 0]
+        res = showdown_result(r, sides, c)
         sd = True
     for p in (0, 1):
         try:
             if hasattr(bots[p], 'on_hand_end'):
                 he = {"hand": hand_no, "delta": res[p], "showdown": sd, "board": list(board),
                       "opp_hole": list(holes[1 - p]) if sd else None}
+                if sides is not None:
+                    he.update({"my_side": sides[p], "opp_side": sides[1 - p]})
                 if variant == "bazaar":
                     he.update({"my_pick": info["picks"][p], "opp_pick": info["picks"][1 - p], "clash": info["clash"]})
                 bots[p].on_hand_end(he)

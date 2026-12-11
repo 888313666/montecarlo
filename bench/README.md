@@ -26,7 +26,7 @@ From the repository root:
 | `-m` | matches per opponent (default 30) |
 | `-n` | deals per match (default 50, the settlement size; a lap is 20) |
 | `-o` | comma list of opponents: pool names or `.py` paths (default: the whole pool) |
-| `-v` | rule set: `bazaar` (round 1, default) or `plain` (the warm-up game) |
+| `-v` | rule set: `bazaar` (round 1, default), `plain` (the warm-up game) or `seesaw` (round 2) |
 
 Each match is a duplicate: every deal is played twice, with the two bots swapping seats
 and cards, as on the platform. It runs on 11 processes. Columns:
