@@ -618,3 +618,7 @@ class Bot:
 # round 2: calling wider before the river pays (a weak hand can still split at the river)
 P.update(dict(cm_flop=-0.12, cm_turn=-0.12, cm_river=0.0, pf_cm_small=-0.04, pf_cm_big=-0.04))
 P.update(dict(decl_unif=0.0, ss_cm=-0.05))
+# round 2: open wider from the button (raise from 35 %, limp from 30 % preflop strength):
+# under Seesaw a weak hand that reaches the river can often split, so weak hands lose less.
+# Bench vs the round-2 live bot: +41.7 +- 9.7 (20-deal), +15.7 +- 9.4 (50-deal).
+P.update(dict(pf_open=0.35, pf_limp=0.30))
