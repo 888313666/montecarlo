@@ -1,5 +1,9 @@
-"""Monte Carlo Cup bot: range-weighted Monte Carlo equity, tight-aggressive value play,
-Bayesian opponent-pick model for the Bazaar market (round 1), high/low call for Seesaw (round 2)."""
+"""Monte Carlo Cup bot: range-weighted Monte Carlo equity, loose-aggressive value play.
+
+Round 2 (seesaw): at the river say high iff P(win) > P(lose) against the opponent's range
+(this is dominant whatever the opponent says); with different calls the showdown is a split,
+so never fold and shove for free; with the same calls bet against the range filtered by the
+opponent's call, in the matching hand order."""
 
 import random
 import time
@@ -21,22 +25,6 @@ P = dict(
     bluff_e=0.35, bluff_fr=0.38, bluff_p=0.35, bluff_size=0.5,
     stab_p=0.8, stab_lo=0.0, stab_size=0.5, stab_streets=1,
 )
-
-# ---- Round 2 "Seesaw": at the river both players say "high" or "low".
-# Same calls: high = better hand wins, low = worse hand wins. Different calls: split, every
-# chip goes back to its owner, so the hand scores 0.
-# Prior share of "low" calls by the opponent: many bots will not implement seesaw (always
-# "high"); the rule's example says low with the weaker half of hands (about 50 % low).
-SEESAW_LOW_PRIOR = 0.25
-SEESAW_PRIOR_N = 4.0       # prior weight in hands: a half has only 20-50 hands
-SEESAW_SAMPLE = 300        # opponent hands sampled in seesaw(): ~2 ms, enough for a 2-way choice
-# Free-roll exploit. Against a bot that always says "high" (no seesaw method), every showdown
-# is worth max(0, result) to us: when behind we say "low" and the split returns all chips.
-# Then shoving before the river cannot lose. We switch it on only after proof: the opponent
-# said "high" with a hand in the weakest WEAK_PCT of hands at least WEAK_HIGH_NEEDED times
-# and never said "low". One "low" switches it off for the rest of the half.
-WEAK_PCT = 0.35            # the example bot says high only above the 50th percentile
-WEAK_HIGH_NEEDED = 2       # two weak "high" calls: a strength-based caller would not make them
 
 PF_TABLE = {'22': 0.495, '32s': 0.363, '32o': 0.314, '42s': 0.361, '42o': 0.336, '52s': 0.385, '52o': 0.342, '62s': 0.383, '62o': 0.34, '72s': 0.389, '72o': 0.349, '82s': 0.408, '82o': 0.367, '92s': 0.436, '92o': 0.399, 'T2s': 0.459, 'T2o': 0.42, 'J2s': 0.472, 'J2o': 0.447, 'Q2s': 0.506, 'Q2o': 0.467, 'K2s': 0.532, 'K2o': 0.498, 'A2s': 0.574, 'A2o': 0.559, '33': 0.536, '43s': 0.372, '43o': 0.354, '53s': 0.386, '53o': 0.365, '63s': 0.394, '63o': 0.366, '73s': 0.401, '73o': 0.367, '83s': 0.404, '83o': 0.366, '93s': 0.431, '93o': 0.386, 'T3s': 0.453, 'T3o': 0.416, 'J3s': 0.479, 'J3o': 0.448, 'Q3s': 0.509, 'Q3o': 0.476, 'K3s': 0.54, 'K3o': 0.519, 'A3s': 0.578, 'A3o': 0.546, '44': 0.571, '54s': 0.409, '54o': 0.384, '64s': 0.416, '64o': 0.387, '74s': 0.421, '74o': 0.392, '84s': 0.422, '84o': 0.4, '94s': 0.437, '94o': 0.411, 'T4s': 0.459, 'T4o': 0.443, 'J4s': 0.488, 'J4o': 0.458, 'Q4s': 0.52, 'Q4o': 0.491, 'K4s': 0.545, 'K4o': 0.516, 'A4s': 0.586, 'A4o': 0.575, '55': 0.606, '65s': 0.439, '65o': 0.398, '75s': 0.444, '75o': 0.394, '85s': 0.44, '85o': 0.404, '95s': 0.461, '95o': 0.435, 'T5s': 0.475, 'T5o': 0.444, 'J5s': 0.502, 'J5o': 0.476, 'Q5s': 0.522, 'Q5o': 0.505, 'K5s': 0.559, 'K5o': 0.534, 'A5s': 0.607, 'A5o': 0.561, '66': 0.628, '76s': 0.45, '76o': 0.426, '86s': 0.452, '86o': 0.432, '96s': 0.48, '96o': 0.461, 'T6s': 0.494, 'T6o': 0.456, 'J6s': 0.512, 'J6o': 0.486, 'Q6s': 0.526, 'Q6o': 0.514, 'K6s': 0.572, 'K6o': 0.528, 'A6s': 0.597, 'A6o': 0.588, '77': 0.664, '87s': 0.477, '87o': 0.458, '97s': 0.494, '97o': 0.456, 'T7s': 0.502, 'T7o': 0.473, 'J7s': 0.516, 'J7o': 0.505, 'Q7s': 0.538, 'Q7o': 0.522, 'K7s': 0.581, 'K7o': 0.561, 'A7s': 0.608, 'A7o': 0.586, '88': 0.692, '98s': 0.504, '98o': 0.485, 'T8s': 0.522, 'T8o': 0.511, 'J8s': 0.545, 'J8o': 0.514, 'Q8s': 0.569, 'Q8o': 0.528, 'K8s': 0.586, 'K8o': 0.556, 'A8s': 0.63, 'A8o': 0.595, '99': 0.717, 'T9s': 0.534, 'T9o': 0.526, 'J9s': 0.56, 'J9o': 0.534, 'Q9s': 0.571, 'Q9o': 0.542, 'K9s': 0.6, 'K9o': 0.568, 'A9s': 0.63, 'A9o': 0.613, 'TT': 0.747, 'JTs': 0.561, 'JTo': 0.555, 'QTs': 0.593, 'QTo': 0.575, 'KTs': 0.619, 'KTo': 0.593, 'ATs': 0.639, 'ATo': 0.622, 'JJ': 0.767, 'QJs': 0.606, 'QJo': 0.575, 'KJs': 0.63, 'KJo': 0.609, 'AJs': 0.659, 'AJo': 0.633, 'QQ': 0.794, 'KQs': 0.63, 'KQo': 0.614, 'AQs': 0.661, 'AQo': 0.65, 'KK': 0.827, 'AKs': 0.674, 'AKo': 0.647, 'AA': 0.855}
 
@@ -64,242 +52,159 @@ class Bot:
         self.n_total = None
         self.clock = 800.0
         self.hand_no = 0
-        # opponent pick model (Bayesian model averaging)
         self.pick_counts = [0, 0, 0]
-        self.src_ll = [0.0, 0.0, 0.0]  # strength-model, index-freq, uniform
+        self.src_ll = [0.0, 0.0, 0.0]
         self.last_pick_model = None
         self.last_market = None
-        # opponent tendencies
         self.opp_actions = 0
         self.opp_raises = 0
         self.my_bets = 0
         self.opp_folds_to_bet = 0
         self.cur = None
         self.last_bet_hand = -1
-        # seesaw: opponent's calls so far, and this hand's history from our own act() calls
-        # (seesaw() gets no history)
-        self.opp_side_n = 0
-        self.opp_side_low = 0
-        self.opp_weak_high = 0     # times the opponent said "high" with a weak hand (seen at showdown)
-        self.hand_hist = (None, [], False)
+        self.side_n = 0
+        self.side_low = 0
+        self._hist = []
+        self._hist_hand = -1
+        self._rv = None
 
-    # ------------------------------------------------------------------ time
     def budget(self, hand):
-        """seconds allowed for this decision"""
         clock = self.clock
         n = self.n_total or 50
         left = max(1, n - hand)
-        ms = 0.22 * clock / (left * 4.0 + 2)
-        ms = max(0.6, min(ms, 20.0))
-        if clock < 120:
-            ms = 0.4
+        ms = 0.07 * clock / (left * 4.0 + 2)
+        ms = max(0.3, min(ms, 4.0))
+        if clock < 200:
+            ms = 0.2
         return ms / 1000.0
 
-    # ------------------------------------------------------------------ hooks
+    def _low_clock(self, hand):
+        n = self.n_total or 50
+        left = max(1, n - hand)
+        return self.clock < 150 or self.clock / left < 12
+
     def on_match_start(self, info):
         pass
 
     def on_hand_start(self, hand):
         self.cur = None
+        self._hist = []
+        self._rv = None
+
+    def seesaw(self, state):
+        t0 = time.perf_counter()
+        try:
+            side = self._seesaw(state)
+        except Exception as e:
+            try:
+                print("seesaw err", repr(e))
+            except Exception:
+                pass
+            side = "high"
+        self._spend(t0)
+        return side if side in ("high", "low") else "high"
+
+    def _river_data(self, hand, hole, board, history, button):
+        rv = getattr(self, "_rv", None)
+        if rv is None or rv["hand"] != hand:
+            excl = set(hole) | set(board)
+            unk = [c for c in range(52) if c not in excl]
+            cands = [(unk[i], unk[j]) for i in range(len(unk)) for j in range(i + 1, len(unk))]
+            left = max(1, (self.n_total or 50) - hand)
+            per_hand = self.clock / left
+            k = 220
+            if per_hand < 20 or self.clock < 200:
+                k = 60 if (per_hand < 10 or self.clock < 100) else 120
+            cands = self.rng.sample(cands, min(k, len(cands)))
+            ev = _EV
+            o = [ev(h[0], h[1], *board) for h in cands]
+            so = sorted(o)
+            n = len(so)
+            import bisect
+            y = [(n - bisect.bisect_right(so, r) + 0.5 * (bisect.bisect_right(so, r) - bisect.bisect_left(so, r))) / n
+                 for r in o]
+            rv = {"hand": hand, "cands": cands, "m": ev(hole[0], hole[1], *board), "o": o, "y": y, "pct": {}}
+            self._rv = rv
+        w = self._weights(rv["cands"], history, board, button, pct_cache=rv["pct"])
+        return rv, w
+
+    def _seesaw(self, state):
+        hole = [cid(c) for c in state["hole"]]
+        board = [cid(c) for c in state["board"]]
+        hand = state.get("hand", 0)
+        hist = self._hist if getattr(self, "_hist_hand", None) == hand else []
+        rv, w = self._river_data(hand, hole, board, hist, bool(state.get("button")))
+        m, o = rv["m"], rv["o"]
+        win = lose = 0.0
+        for i in range(len(o)):
+            if m < o[i]:
+                win += w[i]
+            elif m > o[i]:
+                lose += w[i]
+        return "high" if win >= lose else "low"
+
+    def _side_prob(self, side, y):
+        n = self.side_n
+        if self.side_low == 0 and side == "high":
+            return 1.0
+        p_hi = 0.92 if y > 0.5 else 0.08
+        if self.side_low == 0 and n >= 3:
+            p_hi = 0.97 if y > 0.5 else 0.5
+        return p_hi if side == "high" else 1.0 - p_hi
+
+    def _river_act(self, state, t0):
+        legal = state["legal"]
+        my_side, opp_side = state.get("my_side"), state.get("opp_side")
+        if my_side != opp_side:
+            if "raise" in legal:
+                return {"action": "raise", "amount": int(state["max_raise"])}
+            return {"action": "call"} if "call" in legal else {"action": "check"}
+        hole = [cid(c) for c in state["hole"]]
+        board = [cid(c) for c in state["board"]]
+        hand = state.get("hand", 0)
+        rv, w = self._river_data(hand, hole, board, state.get("history") or [], bool(state.get("button")))
+        m, o, y = rv["m"], rv["o"], rv["y"]
+        low = my_side == "low"
+        tot = win = 0.0
+        for i in range(len(o)):
+            wi = w[i] * self._side_prob(opp_side, y[i])
+            if wi <= 0:
+                continue
+            tot += wi
+            if m == o[i]:
+                win += 0.5 * wi
+            elif (m < o[i]) != low:
+                win += wi
+        e = win / tot if tot > 0 else 0.5
+        a = self._decide(e, state, hole, board, bool(state.get("button")))
+        if a.get("action") == "raise":
+            self.my_bets += 1
+            self.last_bet_hand = hand
+        else:
+            self.last_bet_hand = -1
+        return a
 
     def on_hand_end(self, result):
         try:
-            mp = result.get("my_pick")
-            op = result.get("opp_pick")
-            if op is not None and isinstance(op, int) and 0 <= op <= 2:
-                model = self.last_pick_model
-                preds = self._pick_sources(model)
-                for s in range(3):
-                    p = max(1e-4, preds[s][op])
-                    import math
-                    self.src_ll[s] += math.log(p)
-                self.pick_counts[op] += 1
-            if result.get("opp_side") in ("high", "low"):
-                self.opp_side_n += 1
-                if result.get("opp_side") == "low":
-                    self.opp_side_low += 1
-                oh, bd = result.get("opp_hole"), result.get("board")
-                if result.get("opp_side") == "high" and oh and bd and len(bd) == 5:
-                    if self._hand_pct([cid(c) for c in oh], [cid(c) for c in bd]) < WEAK_PCT:
-                        self.opp_weak_high += 1
             if self.last_bet_hand == result.get("hand", -1) and not result.get("showdown") and (result.get("delta") or 0) > 0:
                 self.opp_folds_to_bet += 1
+            os_ = result.get("opp_side")
+            if os_ in ("high", "low"):
+                self.side_n += 1
+                if os_ == "low":
+                    self.side_low += 1
         except Exception:
             pass
-
-    # ------------------------------------------------------------------ seesaw
-    def _opp_high_probs(self, cands, board):
-        """P(opponent says "high") for each candidate hand on the full board.
-        Model: with probability `always` the opponent always says high (no seesaw method);
-        otherwise it says high with the stronger half of hands (the rule's example), softened
-        between the 40th and 60th percentile because its own read of strength is noisy."""
-        f = (self.opp_side_low + SEESAW_LOW_PRIOR * SEESAW_PRIOR_N) / (self.opp_side_n + SEESAW_PRIOR_N)
-        always = min(1.0, max(0.0, 1.0 - 2.0 * f))   # example-style bots say low ~50 % of the time
-        if self._free_roll():
-            always = 1.0
-        n = len(cands)
-        vals = [_EV(h[0], h[1], *board) for h in cands]
-        order = sorted(range(n), key=lambda i: -vals[i])   # weakest first (higher score = worse)
-        probs = [0.0] * n
-        for r, i in enumerate(order):
-            pct = (r + 0.5) / n
-            strong = min(1.0, max(0.0, (pct - 0.4) / 0.2))
-            probs[i] = always + (1.0 - always) * strong
-        return probs, vals
-
-    def _hand_pct(self, hole, board):
-        """Share of random opponent hands that this hand beats on the full board (ties half)."""
-        unk = [c for c in range(52) if c not in set(hole) | set(board)]
-        me = _EV(hole[0], hole[1], *board)
-        rng = self.rng
-        tot = 0.0
-        for _ in range(200):
-            a, b = rng.sample(unk, 2)
-            o = _EV(a, b, *board)
-            tot += 1.0 if me < o else (0.5 if me == o else 0.0)
-        return tot / 200.0
-
-    def _free_roll(self):
-        """True once the opponent is shown to say "high" regardless of its cards."""
-        return self.opp_side_low == 0 and self.opp_weak_high >= WEAK_HIGH_NEEDED
-
-    def seesaw(self, state):
-        try:
-            return self._seesaw(state)
-        except Exception:
-            return "high"
-
-    def _seesaw(self, state):
-        """Say the side with the higher expected showdown result against the opponent's range
-        (betting history weights x its chance of saying each side). Payoff per showdown:
-        +1 win, -1 loss, 0 tie; different calls give 0."""
-        t0 = time.perf_counter()
-        hole = [cid(c) for c in state["hole"]]
-        board = [cid(c) for c in state["board"]]
-        hand, history, button = self.hand_hist
-        if hand != state.get("hand"):
-            history, button = [], bool(state.get("button"))
-        unk = [c for c in range(52) if c not in set(hole) | set(board)]
-        rng = self.rng
-        cands = set()
-        while len(cands) < SEESAW_SAMPLE:
-            a, b = rng.sample(unk, 2)
-            cands.add((a, b) if a < b else (b, a))
-        cands = list(cands)
-        w = self._weights(cands, history, board, button)
-        ph, vals = self._opp_high_probs(cands, board)
-        me = _EV(hole[0], hole[1], *board)
-        ev_high = ev_low = 0.0
-        for i in range(len(cands)):
-            s = 1.0 if me < vals[i] else (-1.0 if me > vals[i] else 0.0)
-            ev_high += w[i] * ph[i] * s
-            ev_low -= w[i] * (1.0 - ph[i]) * s
-        self._spend(t0)
-        return "high" if ev_high >= ev_low else "low"
-
-    # ------------------------------------------------------------------ pick
-    def _pick_sources(self, model):
-        if model is None:
-            model = [1 / 3.0] * 3
-        a = [0.88 * m + 0.04 for m in model]
-        n = sum(self.pick_counts)
-        b = [(c + 1.0) / (n + 3.0) for c in self.pick_counts]
-        c = [1 / 3.0] * 3
-        return [a, b, c]
-
-    def pick(self, state):
-        t0 = time.perf_counter()
-        try:
-            return self._pick(state, t0)
-        except Exception:
-            return 0
-
-    def _pick(self, state, t0):
-        mine = cid(state["hole"][0])
-        market = [cid(c) for c in state["market"]]
-        hand = state.get("hand", self.hand_no)
-        self.hand_no = hand
-        known = set([mine] + market)
-        unk = [c for c in range(52) if c not in known]
-        # model of opponent pick: maximise preflop strength with a random private card
-        cnt = [0.0, 0.0, 0.0]
-        for u in unk:
-            vals = [pf_strength(u, m) for m in market]
-            best = max(vals)
-            ws = [i for i in range(3) if vals[i] >= best - 1e-9]
-            for i in ws:
-                cnt[i] += 1.0 / len(ws)
-        tot = sum(cnt)
-        model = [x / tot for x in cnt]
-        self.last_pick_model = model
-        preds = self._pick_sources(model)
-        mx = max(self.src_ll)
-        import math
-        prior = [0.5, 0.3, 0.2]
-        ws = [prior[s] * math.exp(self.src_ll[s] - mx) for s in range(3)]
-        sw = sum(ws)
-        P = [sum(ws[s] * preds[s][j] for s in range(3)) / sw for j in range(3)]
-
-        # equities
-        bud = min(0.008, self.budget(hand) * 1.5)
-        deadline = t0 + bud
-        rng = self.rng
-        ev = _EV
-        E = [[0.0] * 3 for _ in range(3)]
-        sims = 0
-        acc = {}
-        for i in range(3):
-            for j in range(3):
-                if i != j:
-                    acc[(i, j)] = [0.0, 0]
-        acc_clash = [0.0, 0]
-        pairs = list(acc.keys())
-        while True:
-            for (i, j) in pairs:
-                s = rng.sample(unk, 6)
-                my = (mine, market[i])
-                b = s[1:]
-                m = ev(mine, market[i], *b)
-                o = ev(s[0], market[j], *b)
-                a = acc[(i, j)]
-                a[0] += 1.0 if m < o else (0.5 if m == o else 0.0)
-                a[1] += 1
-            s = rng.sample(unk, 8)
-            b = s[3:]
-            m = ev(mine, s[0], *b)
-            o = ev(s[1], s[2], *b)
-            acc_clash[0] += 1.0 if m < o else (0.5 if m == o else 0.0)
-            acc_clash[1] += 1
-            sims += 1
-            if sims >= 40 and (sims % 10 == 0) and time.perf_counter() > deadline:
-                break
-            if sims >= 600:
-                break
-        clash_eq = acc_clash[0] / acc_clash[1]
-        best_i, best_v = 0, -1.0
-        for i in range(3):
-            v = 0.0
-            for j in range(3):
-                if i == j:
-                    v += P[j] * clash_eq
-                else:
-                    a = acc[(i, j)]
-                    v += P[j] * a[0] / a[1]
-            if v > best_v:
-                best_v, best_i = v, i
-        self._spend(t0)
-        return int(best_i)
 
     def _spend(self, t0):
         self.clock -= (time.perf_counter() - t0) * 1000.0 + 0.5
 
-    # ------------------------------------------------------------------ act
     def act(self, state):
         t0 = time.perf_counter()
         try:
             a = self._act(state, t0)
             a = self._legalize(a, state)
-        except Exception as e:  # never fault
+        except Exception as e:
             try:
                 print("err", repr(e))
             except Exception:
@@ -318,7 +223,6 @@ class Bot:
             lo, hi = int(state["min_raise"]), int(state["max_raise"])
             amt = int(a.get("amount", lo))
             amt = max(lo, min(hi, amt))
-            # avoid leaving a tiny behind stack
             if hi - amt < 0.3 * amt:
                 amt = hi
             return {"action": "raise", "amount": amt}
@@ -332,25 +236,14 @@ class Bot:
             return {"action": "check"} if "check" in legal else {"action": "fold"}
         return a
 
-    # opponent candidate hands --------------------------------------------
     def _candidates(self, state, my, board, dead_known):
-        """returns list of opponent hands (tuples) and whether known card exists"""
-        known_opp = None
-        market = state.get("market") or []
-        clash = state.get("clash")
-        op = state.get("opp_pick")
-        if market and clash is False and isinstance(op, int) and 0 <= op < len(market):
-            known_opp = cid(market[op])
         excl = set(my) | set(board) | dead_known
-        if known_opp is not None:
-            excl.add(known_opp)
-            unk = [c for c in range(52) if c not in excl]
-            return [(known_opp, u) for u in unk], unk, known_opp
         unk = [c for c in range(52) if c not in excl]
         rng = self.rng
         cands = set()
         tries = 0
-        while len(cands) < 160 and tries < 600:
+        ncand = 60 if self._low_clock(self.hand_no) else 110
+        while len(cands) < ncand and tries < 600:
             a, b = rng.sample(unk, 2)
             if a > b:
                 a, b = b, a
@@ -358,7 +251,7 @@ class Bot:
             tries += 1
         return list(cands), unk, None
 
-    def _weights(self, cands, history, board, button):
+    def _weights(self, cands, history, board, button, pct_cache=None):
         n = len(cands)
         w = [1.0] * n
         ev = _EV
@@ -369,7 +262,8 @@ class Bot:
         # reconstruct street contributions
         streets = ["preflop", "flop", "turn", "river"]
         nb = {"preflop": 0, "flop": 3, "turn": 4, "river": 5}
-        pct_cache = {}
+        if pct_cache is None:
+            pct_cache = {}
 
         def pct(street):
             if street in pct_cache:
@@ -443,7 +337,7 @@ class Bot:
                         w[i] *= 1.0 - 0.3 * p[i] ** 3
         return w
 
-    def _equity(self, my, board, cands, w, unk, deadline, maxs=3000):
+    def _equity(self, my, board, cands, w, unk, deadline, maxs=1500):
         ev = _EV
         rng = self.rng
         need = 5 - len(board)
@@ -490,59 +384,27 @@ class Bot:
         if clk is not None:
             self.clock = float(clk)
             if self.n_total is None:
-                # Half length from the bank (500 ms + 15 ms per deal). At least 20 deals (a lap
-                # half) in case the platform grows the bank per deal instead of giving it up front.
-                self.n_total = max(20, int(round((clk - 500.0) / 15.0)) + hand)
+                self.n_total = max(5, int(round((clk - 500.0) / 15.0)) + hand)
+        self.hand_no = hand
         if self.cur != hand:
             self.cur = hand
+        self._hist = list(state.get("history") or [])
+        self._hist_hand = hand
+        if state.get("street") == "river" and state.get("my_side") in ("high", "low") \
+                and state.get("opp_side") in ("high", "low"):
+            return self._river_act(state, t0)
         hole = [cid(c) for c in state["hole"]]
         board = [cid(c) for c in state["board"]]
-        market = state.get("market") or []
         dead = set()
-        for c in market:
-            x = cid(c)
-            if x not in hole:
-                dead.add(x)
         history = state.get("history") or []
         button = bool(state.get("button"))
-        self.hand_hist = (hand, history, button)
-        my_side, opp_side = state.get("my_side"), state.get("opp_side")
-        if my_side in ("high", "low") and opp_side in ("high", "low") and my_side != opp_side:
-            # Different calls: any showdown is a split that returns every chip, so betting
-            # costs nothing and a fold by the opponent wins the pot. Shove, or call.
-            if "raise" in legal:
-                return {"action": "raise", "amount": int(state["max_raise"])}
-            return {"action": "call"} if "call" in legal else {"action": "check"}
-        if self._free_roll() and len(board) < 5:
-            # Before the river against an always-"high" opponent: any showdown is a free roll,
-            # so put all chips in (a fold by them wins the pot, a call can only gain).
-            if "raise" in legal:
-                return {"action": "raise", "amount": int(state["max_raise"])}
-            return {"action": "call"} if "call" in legal else {"action": "check"}
-        # opponent stats from this decision's history (count once per action)
         self._track(history, hand)
-
         cands, unk_all, known = self._candidates(state, hole, board, dead)
         w = self._weights(cands, history, board, button)
-        low = False
-        if my_side in ("high", "low") and my_side == opp_side and len(board) == 5:
-            # Same calls: the opponent's call tells us about its hand; weight its range by
-            # the chance it says what it said.
-            ph, _ = self._opp_high_probs(cands, board)
-            if opp_side == "high":
-                w = [w[i] * ph[i] for i in range(len(w))]
-            else:
-                w = [w[i] * (1.0 - ph[i]) for i in range(len(w))]
-            low = my_side == "low"
         bud = self.budget(hand)
         deadline = t0 + bud
         unk = [c for c in range(52) if c not in set(hole) | set(board) | dead]
-        if known is not None:
-            unk = [c for c in unk if c != known]
-            # unk then excludes known; candidates' other card removed per sim
         e = self._equity(hole, board, cands, w, unk, deadline)
-        if low:
-            e = 1.0 - e   # both said low: the worse hand wins, so our equity flips
         a = self._decide(e, state, hole, board, button)
         if board and a.get("action") == "raise":
             self.my_bets += 1
@@ -643,3 +505,10 @@ class Bot:
             if e < P["bluff_e"] and fold_rate > P["bluff_fr"] and rng.random() < P["bluff_p"]:
                 return raise_to(max(2, pot * P["bluff_size"]))
         return {"action": "check"}
+
+# round 2: calling wider before the river pays (a weak hand can still split at the river)
+P.update(dict(cm_flop=-0.12, cm_turn=-0.12, cm_river=0.0, pf_cm_small=-0.04, pf_cm_big=-0.04))
+
+# round 2: bet the flop AND turn every time when checked to; vs seesaw-aware bots their
+# showdown value is weaker (a weak hand can split at the river), so fold equity pays more.
+P.update(dict(stab_p=1.0, stab_streets=2))
