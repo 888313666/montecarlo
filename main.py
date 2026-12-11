@@ -30,6 +30,13 @@ P = dict(
 SEESAW_LOW_PRIOR = 0.25
 SEESAW_PRIOR_N = 4.0       # prior weight in hands: a half has only 20-50 hands
 SEESAW_SAMPLE = 300        # opponent hands sampled in seesaw(): ~2 ms, enough for a 2-way choice
+# Free-roll exploit. Against a bot that always says "high" (no seesaw method), every showdown
+# is worth max(0, result) to us: when behind we say "low" and the split returns all chips.
+# Then shoving before the river cannot lose. We switch it on only after proof: the opponent
+# said "high" with a hand in the weakest WEAK_PCT of hands at least WEAK_HIGH_NEEDED times
+# and never said "low". One "low" switches it off for the rest of the half.
+WEAK_PCT = 0.35            # the example bot says high only above the 50th percentile
+WEAK_HIGH_NEEDED = 2       # two weak "high" calls: a strength-based caller would not make them
 
 PF_TABLE = {'22': 0.495, '32s': 0.363, '32o': 0.314, '42s': 0.361, '42o': 0.336, '52s': 0.385, '52o': 0.342, '62s': 0.383, '62o': 0.34, '72s': 0.389, '72o': 0.349, '82s': 0.408, '82o': 0.367, '92s': 0.436, '92o': 0.399, 'T2s': 0.459, 'T2o': 0.42, 'J2s': 0.472, 'J2o': 0.447, 'Q2s': 0.506, 'Q2o': 0.467, 'K2s': 0.532, 'K2o': 0.498, 'A2s': 0.574, 'A2o': 0.559, '33': 0.536, '43s': 0.372, '43o': 0.354, '53s': 0.386, '53o': 0.365, '63s': 0.394, '63o': 0.366, '73s': 0.401, '73o': 0.367, '83s': 0.404, '83o': 0.366, '93s': 0.431, '93o': 0.386, 'T3s': 0.453, 'T3o': 0.416, 'J3s': 0.479, 'J3o': 0.448, 'Q3s': 0.509, 'Q3o': 0.476, 'K3s': 0.54, 'K3o': 0.519, 'A3s': 0.578, 'A3o': 0.546, '44': 0.571, '54s': 0.409, '54o': 0.384, '64s': 0.416, '64o': 0.387, '74s': 0.421, '74o': 0.392, '84s': 0.422, '84o': 0.4, '94s': 0.437, '94o': 0.411, 'T4s': 0.459, 'T4o': 0.443, 'J4s': 0.488, 'J4o': 0.458, 'Q4s': 0.52, 'Q4o': 0.491, 'K4s': 0.545, 'K4o': 0.516, 'A4s': 0.586, 'A4o': 0.575, '55': 0.606, '65s': 0.439, '65o': 0.398, '75s': 0.444, '75o': 0.394, '85s': 0.44, '85o': 0.404, '95s': 0.461, '95o': 0.435, 'T5s': 0.475, 'T5o': 0.444, 'J5s': 0.502, 'J5o': 0.476, 'Q5s': 0.522, 'Q5o': 0.505, 'K5s': 0.559, 'K5o': 0.534, 'A5s': 0.607, 'A5o': 0.561, '66': 0.628, '76s': 0.45, '76o': 0.426, '86s': 0.452, '86o': 0.432, '96s': 0.48, '96o': 0.461, 'T6s': 0.494, 'T6o': 0.456, 'J6s': 0.512, 'J6o': 0.486, 'Q6s': 0.526, 'Q6o': 0.514, 'K6s': 0.572, 'K6o': 0.528, 'A6s': 0.597, 'A6o': 0.588, '77': 0.664, '87s': 0.477, '87o': 0.458, '97s': 0.494, '97o': 0.456, 'T7s': 0.502, 'T7o': 0.473, 'J7s': 0.516, 'J7o': 0.505, 'Q7s': 0.538, 'Q7o': 0.522, 'K7s': 0.581, 'K7o': 0.561, 'A7s': 0.608, 'A7o': 0.586, '88': 0.692, '98s': 0.504, '98o': 0.485, 'T8s': 0.522, 'T8o': 0.511, 'J8s': 0.545, 'J8o': 0.514, 'Q8s': 0.569, 'Q8o': 0.528, 'K8s': 0.586, 'K8o': 0.556, 'A8s': 0.63, 'A8o': 0.595, '99': 0.717, 'T9s': 0.534, 'T9o': 0.526, 'J9s': 0.56, 'J9o': 0.534, 'Q9s': 0.571, 'Q9o': 0.542, 'K9s': 0.6, 'K9o': 0.568, 'A9s': 0.63, 'A9o': 0.613, 'TT': 0.747, 'JTs': 0.561, 'JTo': 0.555, 'QTs': 0.593, 'QTo': 0.575, 'KTs': 0.619, 'KTo': 0.593, 'ATs': 0.639, 'ATo': 0.622, 'JJ': 0.767, 'QJs': 0.606, 'QJo': 0.575, 'KJs': 0.63, 'KJo': 0.609, 'AJs': 0.659, 'AJo': 0.633, 'QQ': 0.794, 'KQs': 0.63, 'KQo': 0.614, 'AQs': 0.661, 'AQo': 0.65, 'KK': 0.827, 'AKs': 0.674, 'AKo': 0.647, 'AA': 0.855}
 
@@ -73,6 +80,7 @@ class Bot:
         # (seesaw() gets no history)
         self.opp_side_n = 0
         self.opp_side_low = 0
+        self.opp_weak_high = 0     # times the opponent said "high" with a weak hand (seen at showdown)
         self.hand_hist = (None, [], False)
 
     # ------------------------------------------------------------------ time
@@ -110,6 +118,10 @@ class Bot:
                 self.opp_side_n += 1
                 if result.get("opp_side") == "low":
                     self.opp_side_low += 1
+                oh, bd = result.get("opp_hole"), result.get("board")
+                if result.get("opp_side") == "high" and oh and bd and len(bd) == 5:
+                    if self._hand_pct([cid(c) for c in oh], [cid(c) for c in bd]) < WEAK_PCT:
+                        self.opp_weak_high += 1
             if self.last_bet_hand == result.get("hand", -1) and not result.get("showdown") and (result.get("delta") or 0) > 0:
                 self.opp_folds_to_bet += 1
         except Exception:
@@ -123,6 +135,8 @@ class Bot:
         between the 40th and 60th percentile because its own read of strength is noisy."""
         f = (self.opp_side_low + SEESAW_LOW_PRIOR * SEESAW_PRIOR_N) / (self.opp_side_n + SEESAW_PRIOR_N)
         always = min(1.0, max(0.0, 1.0 - 2.0 * f))   # example-style bots say low ~50 % of the time
+        if self._free_roll():
+            always = 1.0
         n = len(cands)
         vals = [_EV(h[0], h[1], *board) for h in cands]
         order = sorted(range(n), key=lambda i: -vals[i])   # weakest first (higher score = worse)
@@ -132,6 +146,22 @@ class Bot:
             strong = min(1.0, max(0.0, (pct - 0.4) / 0.2))
             probs[i] = always + (1.0 - always) * strong
         return probs, vals
+
+    def _hand_pct(self, hole, board):
+        """Share of random opponent hands that this hand beats on the full board (ties half)."""
+        unk = [c for c in range(52) if c not in set(hole) | set(board)]
+        me = _EV(hole[0], hole[1], *board)
+        rng = self.rng
+        tot = 0.0
+        for _ in range(200):
+            a, b = rng.sample(unk, 2)
+            o = _EV(a, b, *board)
+            tot += 1.0 if me < o else (0.5 if me == o else 0.0)
+        return tot / 200.0
+
+    def _free_roll(self):
+        """True once the opponent is shown to say "high" regardless of its cards."""
+        return self.opp_side_low == 0 and self.opp_weak_high >= WEAK_HIGH_NEEDED
 
     def seesaw(self, state):
         try:
@@ -480,6 +510,12 @@ class Bot:
         if my_side in ("high", "low") and opp_side in ("high", "low") and my_side != opp_side:
             # Different calls: any showdown is a split that returns every chip, so betting
             # costs nothing and a fold by the opponent wins the pot. Shove, or call.
+            if "raise" in legal:
+                return {"action": "raise", "amount": int(state["max_raise"])}
+            return {"action": "call"} if "call" in legal else {"action": "check"}
+        if self._free_roll() and len(board) < 5:
+            # Before the river against an always-"high" opponent: any showdown is a free roll,
+            # so put all chips in (a fold by them wins the pot, a call can only gain).
             if "raise" in legal:
                 return {"action": "raise", "amount": int(state["max_raise"])}
             return {"action": "call"} if "call" in legal else {"action": "check"}
